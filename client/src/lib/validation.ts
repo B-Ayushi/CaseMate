@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { todayIst } from './dates';
 import { rupeesToPaise } from './money';
 
 // These mirror the server's zod rules (server/src/validators) with the same messages, so
@@ -258,14 +259,41 @@ export type OutcomeForm = z.infer<typeof outcomeFormSchema>;
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+// A rate typed for one entry: the same limits as the server (more than ₹0, at most
+// ₹1,00,000 an hour).
+export const MAX_CUSTOM_RATE_PAISE = 10_000_000;
+
 // Hours and minutes typed separately; together at least 1 minute and at most 24 hours.
+// Work is logged for today or an earlier day in IST. The rate is the case's default, or
+// one typed for this entry.
 export const timeEntryFormSchema = z
   .object({
     caseId: z.string().min(1, { error: 'Choose a case' }),
-    workDate: z.string().regex(ISO_DAY, { error: 'Enter a valid date' }),
+    workDate: z
+      .string()
+      .regex(ISO_DAY, { error: 'Enter a valid date' })
+      .refine((day) => day <= todayIst(), { error: "You can't log time for a future date" }),
     hours: wholeNumber('Hours', 24),
     minutes: wholeNumber('Minutes', 59),
     description: requiredText(1000, 'Describe the work done'),
+    rateChoice: z.enum(['default', 'custom']),
+    customRate: z.string().trim(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.rateChoice === 'custom') {
+      const paise = rupeesToPaise(v.customRate);
+      const message =
+        v.customRate === ''
+          ? 'Enter the hourly rate'
+          : paise === null
+            ? 'Enter an amount in rupees, for example 2500 or 2,500.50'
+            : paise < 1
+              ? 'The rate must be more than ₹0'
+              : paise > MAX_CUSTOM_RATE_PAISE
+                ? 'A custom rate can be at most ₹1,00,000 an hour'
+                : null;
+      if (message) ctx.addIssue({ code: 'custom', path: ['customRate'], message });
+    }
   })
   .superRefine((v, ctx) => {
     const total = Number(v.hours || 0) * 60 + Number(v.minutes || 0);

@@ -208,3 +208,107 @@ test('@mobile billing tables become cards on a small screen', async ({ page, isM
   await expect(invoices.getByText('Draft', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Unbilled time' }).getByText('Call')).toBeVisible();
 });
+
+// The dialog's box, and its gaps to each edge of the window.
+async function dialogGaps(page: Page) {
+  const box = (await page.getByRole('dialog').boundingBox())!;
+  const { width, height } = page.viewportSize()!;
+  return {
+    width: box.width,
+    left: box.x,
+    right: width - (box.x + box.width),
+    top: box.y,
+    bottom: height - (box.y + box.height),
+  };
+}
+
+test('the Log time dialog is centred on a desktop and a phone; Esc closes it', async ({ page }) => {
+  await signUpViaApi(page);
+  await clientWithCase(page);
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 375, height: 667 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/billing');
+    const opener = page.getByRole('button', { name: '+ Log time' });
+    await opener.click();
+    const dialog = page.getByRole('dialog', { name: 'Log time' });
+    await expect(dialog).toBeVisible();
+
+    const gaps = await dialogGaps(page);
+    expect(Math.abs(gaps.left - gaps.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(gaps.top - gaps.bottom)).toBeLessThanOrEqual(1);
+    expect(gaps.top).toBeGreaterThan(0);
+    if (viewport.width === 375) {
+      // Nearly full width, with 16px margins.
+      expect(gaps.left).toBeCloseTo(16, 0);
+    } else {
+      expect(gaps.width).toBeLessThanOrEqual(520);
+    }
+
+    // Focus starts inside; Escape closes it and focus goes back to the button.
+    await expect(dialog.getByLabel('Case')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
+
+  // Cancel closes it too, and a future date is refused.
+  await page.getByRole('button', { name: '+ Log time' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Log time' });
+  await dialog.getByLabel('Date').fill(istDay(1));
+  await dialog.getByRole('button', { name: 'Log time' }).click();
+  await expect(dialog.getByText("You can't log time for a future date")).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: '+ Log time' })).toBeFocused();
+});
+
+test('log time at a custom rate', async ({ page }) => {
+  await signUpViaApi(page);
+  await clientWithCase(page);
+  await page.goto('/billing');
+  await page.getByRole('button', { name: '+ Log time' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Log time' });
+  await dialog
+    .getByLabel('Case')
+    .selectOption({ label: 'Gupta vs. Mehta Builders (RCS/412/2026) · Ramesh Gupta' });
+  await dialog.getByLabel('Hours').fill('1');
+  await dialog.getByLabel('Minutes').fill('30');
+  await dialog.getByLabel('Work done').fill('Urgent mention');
+
+  // The default is selected, with its rate and source.
+  await expect(dialog.getByLabel('Use default rate')).toBeChecked();
+  await expect(dialog.getByText("₹3,000 an hour (Ramesh Gupta's rate)")).toBeVisible();
+  await expect(dialog.getByRole('status')).toContainText('₹4,500');
+
+  // A custom rate: the amount follows as it is typed.
+  await dialog.getByLabel('Custom rate for this entry').check();
+  const rate = dialog.getByLabel('Rate (₹ per hour)');
+  await rate.fill('0');
+  await dialog.getByRole('button', { name: 'Log time' }).click();
+  await expect(dialog.getByText('The rate must be more than ₹0')).toBeVisible();
+  await rate.fill('2,500.50');
+  await expect(dialog.getByRole('status')).toContainText('₹3,750.75');
+  await dialog.getByRole('button', { name: 'Log time' }).click();
+  await expect(dialog).toBeHidden();
+
+  const unbilled = page.getByRole('region', { name: 'Unbilled time' });
+  const row = unbilled.getByRole('row', { name: /Urgent mention/ });
+  await expect(row).toContainText('₹3,750.75');
+  await expect(row.getByText('Custom rate', { exact: true })).toBeVisible();
+
+  // Editing shows the custom rate, and going back to the default uses the client's rate.
+  await row.getByRole('button', { name: /^Edit/ }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit time' });
+  await expect(edit.getByLabel('Custom rate for this entry')).toBeChecked();
+  await expect(edit.getByLabel('Rate (₹ per hour)')).toHaveValue('2500.50');
+  await edit.getByLabel('Use default rate').check();
+  await expect(edit.getByRole('status')).toContainText('₹4,500');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(edit).toBeHidden();
+  await expect(row).toContainText('₹4,500');
+  await expect(row.getByText('Custom rate', { exact: true })).toHaveCount(0);
+});

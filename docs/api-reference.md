@@ -1317,8 +1317,9 @@ GET /api/calendar?month=2026-10
 
 ## Time entries
 
-A time entry stores the hourly rate at the moment it is created: the client's own rate,
-or else the lawyer's default. `amountPaise = round(ratePaise × minutes / 60)`, to the
+A time entry stores the hourly rate at the moment it is created: a custom rate sent for
+that entry, or else the client's own rate, or else the lawyer's default. `rateIsCustom`
+says whether the rate was a custom one. `amountPaise = round(ratePaise × minutes / 60)`, to the
 nearest paisa, calculated by the server. An entry on an invoice (draft, sent or paid) is
 locked.
 
@@ -1331,6 +1332,7 @@ locked.
   "minutes": 60,
   "description": "Drafting the written statement",
   "ratePaise": 300000,
+  "rateIsCustom": false,
   "amountPaise": 300000,
   "hearingId": null,
   "createdAt": "2026-10-03T08:01:51.989Z",
@@ -1384,9 +1386,10 @@ The rate new time on a case would use, so it can be shown before saving.
 | Field | Type | Rules |
 | --- | --- | --- |
 | `caseId` | string | Required, one of the lawyer's cases |
-| `workDate` | `yyyy-MM-dd` | Required (IST day) |
+| `workDate` | `yyyy-MM-dd` | Required (IST day), today or earlier (`You can't log time for a future date`) |
 | `minutes` | integer | Required, 1-1440 (`Enter at least 1 minute`, `One entry can be at most 24 hours`) |
 | `description` | string | Required, 1-1000 characters (`Describe the work done`); shown on the invoice |
+| `customRatePaise` | integer or null | Optional hourly rate for this entry, in paise: 1 to 10000000 (₹1,00,000 an hour). Left out or `null` uses the client's rate, else the default |
 
 `ratePaise` and `amountPaise` in the body are ignored.
 
@@ -1399,8 +1402,10 @@ Errors: `400` field errors, `404 Case not found.`
 
 ### PUT /api/time-entries/:id
 
-Changes the date, minutes and description. The case and the rate stay as they were,
-and the amount is recalculated. For an entry made by a hearing outcome, the hearing's
+Changes the date, minutes, description and rate, with the same rules as POST. The case
+stays as it was, and the amount is recalculated. With `customRatePaise`, that rate is
+used. Without it, an entry that was at the client's or default rate keeps its stored
+rate, and an entry that had a custom rate goes back to the case's current rate. For an entry made by a hearing outcome, the hearing's
 time spent changes too.
 
 ```json

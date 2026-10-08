@@ -19,6 +19,7 @@ const timeEntrySelect = {
   minutes: true,
   description: true,
   ratePaise: true,
+  rateIsCustom: true,
   amountPaise: true,
   hearingId: true,
   createdAt: true,
@@ -105,7 +106,10 @@ export async function createTimeEntry(
   input: CreateTimeEntryInput,
 ) {
   return prisma.$transaction(async (tx) => {
-    const { ratePaise } = await rateForCase(tx, lawyerId, input.caseId);
+    // The case's rate unless the lawyer typed one for this entry; looked up either way
+    // so the case's ownership is checked.
+    const caseRate = await rateForCase(tx, lawyerId, input.caseId);
+    const ratePaise = input.customRatePaise ?? caseRate.ratePaise;
     const entry = await tx.timeEntry.create({
       data: {
         lawyerId,
@@ -114,6 +118,7 @@ export async function createTimeEntry(
         minutes: input.minutes,
         description: input.description,
         ratePaise,
+        rateIsCustom: input.customRatePaise !== null,
         amountPaise: amountForMinutes(input.minutes, ratePaise),
       },
       select: timeEntrySelect,
@@ -139,9 +144,11 @@ async function findEditableEntry(db: Db, lawyerId: string, id: string) {
   return entry;
 }
 
-// Changes the date, minutes or description of an entry that is not on an invoice. The
-// rate stays the one stored when the entry was made. An entry made by logging a hearing
-// outcome keeps the hearing's time spent in step.
+// Changes the date, minutes, description or rate of an entry that is not on an invoice.
+// With a custom rate, that rate is used. Without one, an entry that was at the case's
+// rate keeps the rate stored when it was made, and an entry that had a custom rate goes
+// back to the case's current rate. An entry made by logging a hearing outcome keeps the
+// hearing's time spent in step.
 export async function updateTimeEntry(
   prisma: PrismaClient,
   lawyerId: string,
@@ -150,6 +157,11 @@ export async function updateTimeEntry(
 ) {
   return prisma.$transaction(async (tx) => {
     const entry = await findEditableEntry(tx, lawyerId, id);
+    const ratePaise =
+      input.customRatePaise ??
+      (entry.rateIsCustom
+        ? (await rateForCase(tx, lawyerId, entry.caseId)).ratePaise
+        : entry.ratePaise);
     // Conditional on still being unbilled, in case an invoice took it a moment ago.
     const { count } = await tx.timeEntry.updateMany({
       where: { id, lawyerId, invoiceId: null },
@@ -157,7 +169,9 @@ export async function updateTimeEntry(
         workDate: dateOnly(input.workDate),
         minutes: input.minutes,
         description: input.description,
-        amountPaise: amountForMinutes(input.minutes, entry.ratePaise),
+        ratePaise,
+        rateIsCustom: input.customRatePaise !== null,
+        amountPaise: amountForMinutes(input.minutes, ratePaise),
       },
     });
     if (count !== 1) throw new HttpError(409, 'This time has just been added to an invoice.');

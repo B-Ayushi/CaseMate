@@ -77,6 +77,18 @@ function SummaryCards({ month }: { month: string }) {
   );
 }
 
+// Marks time logged at a rate typed for that entry rather than the case's rate.
+function CustomRateLabel({ ratePaise }: { ratePaise: number }) {
+  return (
+    <span
+      title={`${formatPaise(ratePaise)} an hour`}
+      className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-inset ring-amber-200"
+    >
+      Custom rate
+    </span>
+  );
+}
+
 function UnbilledTime({ onEdit }: { onEdit: (entry: TimeEntry) => void }) {
   const entries = useTimeEntries({ billed: 'unbilled' });
   const remove = useDeleteTimeEntry();
@@ -176,6 +188,11 @@ function UnbilledTime({ onEdit }: { onEdit: (entry: TimeEntry) => void }) {
                 <td className="whitespace-nowrap py-2 text-right">{formatMinutes(e.minutes)}</td>
                 <td className="whitespace-nowrap py-2 text-right font-medium">
                   {formatPaise(e.amountPaise)}
+                  {e.rateIsCustom && (
+                    <span className="mt-1 block">
+                      <CustomRateLabel ratePaise={e.ratePaise} />
+                    </span>
+                  )}
                 </td>
                 <td className="py-2 text-right">{actions(e)}</td>
               </tr>
@@ -203,6 +220,12 @@ function UnbilledTime({ onEdit }: { onEdit: (entry: TimeEntry) => void }) {
                   <p className="mt-1 text-sm">
                     {formatMinutes(e.minutes)} ·{' '}
                     <span className="font-medium">{formatPaise(e.amountPaise)}</span>
+                    {e.rateIsCustom && (
+                      <>
+                        {' '}
+                        <CustomRateLabel ratePaise={e.ratePaise} />
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

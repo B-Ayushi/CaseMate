@@ -17,6 +17,7 @@ export interface TimeEntry {
   minutes: number;
   description: string;
   ratePaise: number;
+  rateIsCustom: boolean; // typed for this entry rather than the case's rate
   amountPaise: number;
   hearingId: string | null;
   case: { id: string; title: string; caseNumber: string; client: { id: string; name: string } };
@@ -107,6 +108,7 @@ export interface TimeEntryBody {
   workDate: string;
   minutes: number;
   description: string;
+  customRatePaise: number | null; // null uses the case's rate
 }
 
 export function useSaveTimeEntry() {

@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import request from 'supertest';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { amountForMinutes } from '../src/lib/money.js';
 import { prisma } from '../src/lib/prisma.js';
@@ -185,6 +185,157 @@ describe('rates', () => {
     expect((await a.as(request(app).get('/api/settings/billing'))).body.billing).toEqual({
       defaultHourlyRatePaise: 250050,
     });
+  });
+});
+
+describe('custom rates', () => {
+  const log = (a: Awaited<ReturnType<typeof setup>>, body: object) =>
+    a.as(request(a.app).post('/api/time-entries')).send({
+      caseId: a.caseId,
+      workDate: TODAY(),
+      minutes: 90,
+      description: 'Drafting',
+      ...body,
+    });
+
+  it('saves a custom rate and calculates the amount itself, ignoring any amount sent', async () => {
+    const { app } = buildTestApp();
+    const a = await setup(app, 300000);
+    const res = await log(a, { customRatePaise: 250050, amountPaise: 1, ratePaise: 1 });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.timeEntry).toMatchObject({
+      ratePaise: 250050,
+      rateIsCustom: true,
+      amountPaise: amountForMinutes(90, 250050), // ₹3,750.75
+    });
+    const stored = await prisma.timeEntry.findUniqueOrThrow({
+      where: { id: res.body.timeEntry.id },
+    });
+    expect(stored).toMatchObject({ ratePaise: 250050, rateIsCustom: true, amountPaise: 375075 });
+  });
+
+  it('refuses zero, negative, fractional-paise and too-large rates', async () => {
+    const { app } = buildTestApp();
+    const a = await setup(app);
+    for (const [customRatePaise, message] of [
+      [0, 'The rate must be more than ₹0'],
+      [-100, 'The rate must be more than ₹0'],
+      [100.5, 'Enter the rate in rupees with at most 2 decimal places'],
+      [10_000_001, 'A custom rate can be at most ₹1,00,000 an hour'],
+      ['2500', 'Enter the hourly rate'],
+    ] as const) {
+      const res = await log(a, { customRatePaise });
+      expect(res.status).toBe(400);
+      expect(res.body.fields.customRatePaise).toBe(message);
+    }
+    expect(await prisma.timeEntry.count()).toBe(0);
+    // ₹1,00,000 an hour itself is allowed.
+    expect((await log(a, { customRatePaise: 10_000_000 })).status).toBe(201);
+  });
+
+  it("without a custom rate uses the client's rate, else the default", async () => {
+    const { app } = buildTestApp();
+    const a = await setup(app, 300000);
+    await a
+      .as(request(app).patch('/api/settings/billing'))
+      .send({ defaultHourlyRatePaise: 200000 });
+    const noRateCase = await a.addCase((await a.addClient(null)).id);
+
+    const clientRate = await log(a, { customRatePaise: null });
+    expect(clientRate.body.timeEntry).toMatchObject({
+      ratePaise: 300000,
+      rateIsCustom: false,
+      amountPaise: 450000,
+    });
+    const defaultRate = await log(a, { caseId: noRateCase });
+    expect(defaultRate.body.timeEntry).toMatchObject({
+      ratePaise: 200000,
+      rateIsCustom: false,
+      amountPaise: 300000,
+    });
+  });
+
+  it('editing sets or removes a custom rate; invoiced entries stay locked', async () => {
+    const { app } = buildTestApp();
+    const a = await setup(app, 300000);
+    const entry = (await log(a, {})).body.timeEntry as { id: string };
+    const edit = (body: object) =>
+      a
+        .as(request(app).put(`/api/time-entries/${entry.id}`))
+        .send({ workDate: TODAY(), minutes: 60, description: 'Drafting', ...body });
+
+    expect((await edit({ customRatePaise: 150000, amountPaise: 1 })).body.timeEntry).toMatchObject({
+      ratePaise: 150000,
+      rateIsCustom: true,
+      amountPaise: 150000,
+    });
+    expect((await edit({ customRatePaise: 0 })).body.fields.customRatePaise).toBe(
+      'The rate must be more than ₹0',
+    );
+    // Back to the default: the client's current rate.
+    await a
+      .as(request(app).put(`/api/clients/${a.client.id}`))
+      .send({ name: 'Client 1', phone: '9822011223', hourlyRatePaise: 400000 })
+      .expect(200);
+    expect((await edit({ customRatePaise: null })).body.timeEntry).toMatchObject({
+      ratePaise: 400000,
+      rateIsCustom: false,
+      amountPaise: 400000,
+    });
+
+    await edit({ customRatePaise: 150000 }).expect(200);
+    await a.invoice(a.client.id, [entry.id]).expect(201);
+    expect((await edit({ customRatePaise: 900000 })).status).toBe(409);
+    expect(await prisma.timeEntry.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+      ratePaise: 150000,
+      rateIsCustom: true,
+      amountPaise: 150000,
+    });
+  });
+});
+
+describe('work date', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('refuses a future date and accepts today, by the IST calendar', async () => {
+    const { app } = buildTestApp();
+    const a = await setup(app);
+    const post = (workDate: string) =>
+      a.as(request(app).post('/api/time-entries')).send({
+        caseId: a.caseId,
+        workDate,
+        minutes: 30,
+        description: 'Drafting',
+      });
+    const put = (id: string, workDate: string) =>
+      a
+        .as(request(app).put(`/api/time-entries/${id}`))
+        .send({ workDate, minutes: 30, description: 'Drafting' });
+
+    const today = TODAY();
+    const tomorrow = addDaysToIsoDay(today, 1);
+    const future = await post(tomorrow);
+    expect(future.status).toBe(400);
+    expect(future.body.fields.workDate).toBe("You can't log time for a future date");
+    const entry = await post(today);
+    expect(entry.status).toBe(201);
+    expect((await put(entry.body.timeEntry.id, tomorrow)).body.fields.workDate).toBe(
+      "You can't log time for a future date",
+    );
+
+    // 11:59 PM IST: tomorrow (in IST) is still refused, though it is only 6:29 PM UTC.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(istDateTimeToUtc(today, '23:59'));
+    expect((await post(tomorrow)).status).toBe(400);
+    expect((await post(today)).status).toBe(201);
+
+    // 12:01 AM IST the next day: that day is now today, though UTC is still on `today`.
+    vi.setSystemTime(istDateTimeToUtc(tomorrow, '00:01'));
+    expect(new Date().toISOString().slice(0, 10)).toBe(today);
+    expect((await post(tomorrow)).status).toBe(201);
+    expect((await post(addDaysToIsoDay(tomorrow, 1))).status).toBe(400);
   });
 });
 

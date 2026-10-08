@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { istDateString } from '../lib/time.js';
 import { hourlyRateSchema, isoDaySchema, optionalText, requiredText } from './common.js';
 
 // These rules are mirrored in the client's billing forms.
@@ -9,10 +10,27 @@ export const minutesSchema = z
   .min(1, { error: 'Enter at least 1 minute' })
   .max(24 * 60, { error: 'One entry can be at most 24 hours' });
 
+// Work is logged for today or an earlier day, by the IST calendar.
+export const workDateSchema = isoDaySchema.refine((day) => day <= istDateString(new Date()), {
+  error: "You can't log time for a future date",
+});
+
+// A rate typed for one entry, in paise: more than ₹0 and at most ₹1,00,000 an hour.
+// Leaving it out (or null) uses the case's rate instead.
+export const MAX_CUSTOM_RATE_PAISE = 10_000_000;
+export const customRateSchema = z
+  .number({ error: 'Enter the hourly rate' })
+  .int({ error: 'Enter the rate in rupees with at most 2 decimal places' })
+  .min(1, { error: 'The rate must be more than ₹0' })
+  .max(MAX_CUSTOM_RATE_PAISE, { error: 'A custom rate can be at most ₹1,00,000 an hour' })
+  .nullish()
+  .transform((value) => value ?? null);
+
 const timeEntryFields = {
-  workDate: isoDaySchema,
+  workDate: workDateSchema,
   minutes: minutesSchema,
   description: requiredText(1000, 'Describe the work done'),
+  customRatePaise: customRateSchema,
 };
 
 export const createTimeEntrySchema = z.object({
@@ -20,7 +38,7 @@ export const createTimeEntrySchema = z.object({
   ...timeEntryFields,
 });
 
-// The case and the rate are fixed once an entry exists; the amount follows the minutes.
+// The case is fixed once an entry exists; the amount follows the minutes and the rate.
 export const updateTimeEntrySchema = z.object(timeEntryFields);
 
 const optionalCuid = z.cuid().optional();

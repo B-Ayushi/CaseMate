@@ -244,16 +244,17 @@ model Reminder {
 }
 
 model TimeEntry {
-  id          String   @id @default(cuid())
-  lawyerId    String
-  caseId      String
-  hearingId   String?
-  workDate    DateTime @db.Date // IST calendar day
-  minutes     Int
-  description String   @db.Text
-  ratePaise   Int // hourly rate used, copied at entry time
-  amountPaise Int // calculated by the server from minutes and ratePaise
-  invoiceId   String?
+  id           String   @id @default(cuid())
+  lawyerId     String
+  caseId       String
+  hearingId    String?
+  workDate     DateTime @db.Date // IST calendar day
+  minutes      Int
+  description  String   @db.Text
+  ratePaise    Int // hourly rate used, copied at entry time or typed for this entry
+  rateIsCustom Boolean  @default(false) // true when the lawyer typed a rate for this entry
+  amountPaise  Int // calculated by the server from minutes and ratePaise
+  invoiceId    String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

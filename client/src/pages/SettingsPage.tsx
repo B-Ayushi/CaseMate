@@ -1,9 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
 import { errorMessage } from '../api/http';
+import { Modal } from '../components/Modal';
 import {
   Alert,
   Button,
@@ -495,8 +496,6 @@ function BillingSection() {
 }
 
 function DeleteAccountDialog({ email, onClose }: { email: string; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   const deleteAccount = useDeleteAccount();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -511,13 +510,6 @@ function DeleteAccountDialog({ email, onClose }: { email: string; onClose: () =>
     defaultValues: { email: '', password: '' },
   });
 
-  // Open as a modal (focus is kept inside and Escape closes it). Closing happens through
-  // the dialog itself, which reports back through onClose; unmounting removes it.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
@@ -531,16 +523,8 @@ function DeleteAccountDialog({ email, onClose }: { email: string; onClose: () =>
   });
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onClose={onClose}
-      className="w-[calc(100%-2rem)] max-w-lg rounded-xl border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/40"
-    >
-      <form onSubmit={onSubmit} noValidate className="space-y-4 p-6">
-        <h2 id={titleId} className="text-lg font-semibold text-slate-900">
-          Delete your account?
-        </h2>
+    <Modal title="Delete your account?" onClose={onClose}>
+      <form onSubmit={onSubmit} noValidate className="space-y-4">
         <div className="space-y-2 text-sm text-slate-700">
           <p>
             This permanently deletes your account and everything in it: clients, notes, cases,
@@ -567,7 +551,7 @@ function DeleteAccountDialog({ email, onClose }: { email: string; onClose: () =>
           {...register('password')}
         />
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" onClick={() => dialogRef.current?.close()}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" variant="danger" disabled={isSubmitting}>
@@ -575,7 +559,7 @@ function DeleteAccountDialog({ email, onClose }: { email: string; onClose: () =>
           </Button>
         </div>
       </form>
-    </dialog>
+    </Modal>
   );
 }
 
