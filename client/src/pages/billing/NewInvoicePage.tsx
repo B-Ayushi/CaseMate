@@ -50,9 +50,11 @@ export function NewInvoicePage() {
       notes: '',
     },
   });
+
   const clientId = useWatch({ control, name: 'clientId' });
   const issueDate = useWatch({ control, name: 'issueDate' });
   const chosenIds = useWatch({ control, name: 'timeEntryIds' });
+  
 
   // The due date follows the issue date (+15 days) until the lawyer changes it.
   useEffect(() => {
